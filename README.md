@@ -4,6 +4,8 @@
 
 # encryptable-go
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A pure-Go port of the PHP package [`erikwang2013/encryptable`](https://github.com/erikwang2013/encryptable): query-friendly encryption of sensitive values, with payload formats that are **byte-for-byte compatible** with the PHP implementation.
 
 - **Application path** (`PHPEncrypter`): random IV, AES-GCM/CBC/ECB, HMAC-SHA256, serialization envelope, key-rotation ring.
@@ -210,4 +212,6 @@ go test -race -cover ./...
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+This project is released under the [MIT License](LICENSE).
+
+You may use, copy, modify, merge, publish, distribute, sublicense and sell copies of the software, including commercial use, provided the copyright notice and this permission notice are included in all copies or substantial portions of the software. The software is provided "as is", without warranty of any kind, express or implied; see [LICENSE](LICENSE) for the full text.

@@ -4,6 +4,8 @@
 
 # encryptable-go
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
+
 PHP 包 [`erikwang2013/encryptable`](https://github.com/erikwang2013/encryptable) 的纯 Go 移植：面向敏感字段的可查询加密，载荷格式与 PHP 实现**逐字节兼容**。
 
 - **应用层路径**（`PHPEncrypter`）：随机 IV、AES-GCM/CBC/ECB、HMAC-SHA256、序列化信封、密钥轮换环。
@@ -210,4 +212,6 @@ go test -race -cover ./...
 
 ## 许可证
 
-MIT — 见 [LICENSE](../LICENSE)。
+本项目基于 [MIT 许可证](../LICENSE) 开源。
+
+你可以自由使用、复制、修改、合并、发布、分发、再许可和销售本软件的副本（包括商业用途），条件是所有副本或重要部分都保留版权声明和本许可声明。本软件按“原样”提供，不附带任何明示或暗示的担保；完整条款见 [LICENSE](../LICENSE)。
