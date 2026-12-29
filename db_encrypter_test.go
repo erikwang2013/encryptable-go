@@ -155,6 +155,26 @@ func TestDBEncryptDoesNotSkipBase64Plaintext(t *testing.T) {
 	}
 }
 
+func TestDBEncryptDoesNotReEncryptMarkerCollidingCiphertext(t *testing.T) {
+	db := makeDB(testKey16, "aes-128-ecb")
+	payload, err := db.Encrypt("user-203", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded := mustB64(t, payload)
+	if decoded[0] != formatV2 {
+		t.Fatalf("fixture assumption changed: first byte = %#x", decoded[0])
+	}
+	if db.IsEncrypted(payload) {
+		t.Fatal("fixture assumption changed: heuristic now flags the payload")
+	}
+
+	again, err := db.Encrypt(payload, false)
+	if err != nil || again != payload {
+		t.Fatalf("ciphertext must be returned unchanged: got %q, %v", again, err)
+	}
+}
+
 func TestDBPreviousKeyRingIsUsedForDoubleEncryptionCheck(t *testing.T) {
 	oldPayload, err := makeDB(testRotOldKey, "aes-128-ecb").Encrypt("hello", false)
 	if err != nil {

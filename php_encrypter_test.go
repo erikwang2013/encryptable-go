@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -538,5 +540,117 @@ func TestDecryptsPHPPayloads(t *testing.T) {
 				t.Fatalf("got %v (%T), want %v (%T)", got, got, tc.want, tc.want)
 			}
 		})
+	}
+}
+
+// ── Additional coverage: rotation on AEAD/CBC, concurrency, error branches ──
+
+func TestDecryptValidBase64PlaintextWithGCM(t *testing.T) {
+	enc := makePHP(testKey32, "aes-256-gcm")
+
+	if _, err := enc.Decrypt("dGVzdA==", true, true); !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("strict error = %v, want ErrDecrypt", err)
+	}
+	got, err := enc.Decrypt("dGVzdA==", true, false)
+	if err != nil || got != "dGVzdA==" {
+		t.Fatalf("lax = %v, %v", got, err)
+	}
+}
+
+func TestKeyRingAndRotationForGCMAndCBC(t *testing.T) {
+	oldKey := strings.Repeat("a", 32)
+	newKey := strings.Repeat("b", 32)
+
+	for _, cipherName := range []string{"aes-256-gcm", "aes-256-cbc"} {
+		t.Run(cipherName, func(t *testing.T) {
+			payload, err := makePHP(oldKey, cipherName).Encrypt("hello", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := makePHP(newKey, cipherName).Decrypt(payload, true, true); !errors.Is(err, ErrDecrypt) {
+				t.Fatalf("new key alone must fail: %v", err)
+			}
+
+			enc := makePHP(newKey, cipherName, oldKey)
+			got, err := enc.Decrypt(payload, true, true)
+			if err != nil || got != "hello" {
+				t.Fatalf("ring decrypt = %v, %v", got, err)
+			}
+
+			rotated, err := enc.RotateToCurrentKey(payload, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rotated == payload {
+				t.Fatal("rotated payload must differ")
+			}
+			if got, err := makePHP(newKey, cipherName).Decrypt(rotated, true, true); err != nil || got != "hello" {
+				t.Fatalf("new primary alone = %v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestConcurrentEncryptDecryptAndFacade(t *testing.T) {
+	enc := makePHP(testKey32, "aes-256-gcm")
+	configureForTest(t, Config{Key: testKey32, Cipher: "aes-256-gcm"})
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 32)
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				msg := fmt.Sprintf("goroutine-%d-msg-%d", id, i)
+				ct, err := enc.Encrypt(msg, true)
+				if err != nil {
+					errs <- err
+					return
+				}
+				got, err := enc.Decrypt(ct, true, true)
+				if err != nil || got != msg {
+					errs <- fmt.Errorf("shared encrypter roundtrip: %v, %v", got, err)
+					return
+				}
+				ct2, err := PHP().Encrypt(msg, true)
+				if err != nil {
+					errs <- err
+					return
+				}
+				got2, err := PHP().Decrypt(ct2, true, true)
+				if err != nil || got2 != msg {
+					errs <- fmt.Errorf("facade roundtrip: %v, %v", got2, err)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			Configure(Config{Key: testKey32, Cipher: "aes-256-gcm"})
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
+func TestInvalidBase64PreviousKeyThrows(t *testing.T) {
+	enc := makePHP(testKey16, "aes-128-ecb", "base64:!!!")
+	if _, err := enc.Encrypt("x", true); !errors.Is(err, ErrMissingKey) {
+		t.Fatalf("error = %v, want ErrMissingKey", err)
+	}
+}
+
+func TestEncryptLookalikeWithInvalidConfigReturnsConfigError(t *testing.T) {
+	enc := makePHP("", "aes-128-ecb")
+	lookalike := base64.StdEncoding.EncodeToString(append([]byte{formatV1}, make([]byte, 40)...))
+	if _, err := enc.Encrypt(lookalike, false); !errors.Is(err, ErrMissingKey) {
+		t.Fatalf("error = %v, want ErrMissingKey", err)
 	}
 }

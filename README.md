@@ -130,6 +130,7 @@ Details:
 - HMAC key: `SHA256(key || ":hmac")`; V2 HMAC covers `iv || tag || ciphertext`, V1 covers `iv || ciphertext`.
 - AEAD tag length 16 bytes; CBC/ECB use PKCS#7 padding.
 - Decryption tries the primary key first, then `PreviousKeys` in order; a plaintext is accepted only when it starts with `crypt:`.
+- `Encrypt(nil, …)` returns `""`; `""` is not ciphertext, so `Decrypt("", …, true)` returns `ErrDecrypt`. Handle SQL `NULL` before calling the encrypter.
 
 ## Database encryption (`DBEncrypter`)
 
@@ -151,7 +152,7 @@ ok := db.IsEncrypted(stored)
 |--------|-------|
 | `Encrypt(value any, serialize bool) (string, error)` | `nil` returns `""`. Same envelope rules as `PHPEncrypter`. Deterministic; the AES variant follows the key size (`aes-128-*` → AES-128-ECB, else AES-256-ECB). |
 | `DecryptSQL(column string) (string, error)` | Returns the dialect-appropriate SQL that strips the 32-byte HMAC and decrypts the column. `column` must match `^[A-Za-z_][A-Za-z0-9_.]*$`, else `ErrInvalidColumn`. |
-| `IsEncrypted(value any) bool` | Strict base64, at least 33 bytes decoded, first byte not `\x01`/`\x02`. |
+| `IsEncrypted(value any) bool` | Cheap heuristic: strict base64, at least 33 bytes decoded, first byte not `\x01`/`\x02`. It can return false for a valid DB ciphertext whose first HMAC byte is `\x01`/`\x02`, and true for base64-looking plaintext; `Encrypt` verifies the HMAC itself before skipping re-encryption, so do not use this for correctness decisions. |
 | `Cipher() string` | Normalized cipher, or `""` when invalid. |
 
 SQL fragments (key embedded as hex):
@@ -162,6 +163,7 @@ SQL fragments (key embedded as hex):
 Notes:
 
 - The DB format is **not interchangeable** with `PHPEncrypter` payloads — never mix both in one column.
+- `DecryptSQL` embeds the primary key as hex in the SQL text. Never log the returned fragment (query logs, slow logs, ORM debug output); treat it like the key itself.
 - SQL fragments use the **primary key only**. `PreviousKeys` is used only for double-encryption detection; rotate DB columns with an app-side re-encrypt pipeline.
 - MySQL: set `block_encryption_mode` to `aes-128-ecb` or `aes-256-ecb` to match the key size. PostgreSQL: pgcrypto selects AES from the key length (`'aes-ecb'` is explicit).
 
@@ -177,13 +179,13 @@ Notes:
 | bool | `boolean:1` / `boolean:0` | `bool` |
 | nil | `NULL:` | `nil` |
 
-Float formatting matches PHP's `var_export` (shortest round-trip, decimal point or exponent always present), so deterministic DB ciphertexts of floats are byte-identical across Go and PHP.
+Float formatting matches PHP's `var_export` (shortest round-trip, decimal point or exponent always present), so deterministic DB ciphertexts of floats are byte-identical across Go and PHP. Raw mode (`serialize=false`) follows PHP's `(string)` cast (precision 14, e.g. `1.0E+16`, `9.9E-5`). Unsigned integers above `math.MaxInt64` return `ErrSerialization`.
 
 ## Errors
 
 | Sentinel | Meaning |
 |----------|---------|
-| `ErrDecrypt` | Payload cannot be decoded or authenticated (strict mode) or marker is missing. |
+| `ErrDecrypt` | Payload cannot be decoded or authenticated (strict mode). |
 | `ErrEncrypt` | Encryption failed. |
 | `ErrMissingKey` | Key is missing, invalid base64, or the wrong length (primary or previous). |
 | `ErrMissingCipher` | Unsupported or missing cipher. |

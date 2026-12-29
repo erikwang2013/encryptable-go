@@ -130,6 +130,7 @@ cipherName := enc.Cipher()                        // 规范化的小写 cipher
 - HMAC 密钥：`SHA256(key || ":hmac")`；V2 的 HMAC 覆盖 `iv || tag || ciphertext`，V1 覆盖 `iv || ciphertext`。
 - AEAD tag 长度 16 字节；CBC/ECB 使用 PKCS#7 填充。
 - 解密先尝试主密钥，再按顺序尝试 `PreviousKeys`；只有明文以 `crypt:` 开头才视为解密成功。
+- `Encrypt(nil, …)` 返回 `""`；`""` 不是密文，`Decrypt("", …, true)` 会返回 `ErrDecrypt`。SQL `NULL` 请在调用加密器之前单独处理。
 
 ## 数据库加密（`DBEncrypter`）
 
@@ -151,7 +152,7 @@ ok := db.IsEncrypted(stored)
 |------|------|
 | `Encrypt(value any, serialize bool) (string, error)` | `nil` 返回 `""`。信封规则与 `PHPEncrypter` 相同。确定性加密；AES 位数由密钥长度决定（`aes-128-*` → AES-128-ECB，其余 → AES-256-ECB）。 |
 | `DecryptSQL(column string) (string, error)` | 返回当前方言下剥离 32 字节 HMAC 并解密该列的 SQL 片段。`column` 必须匹配 `^[A-Za-z_][A-Za-z0-9_.]*$`，否则返回 `ErrInvalidColumn`。 |
-| `IsEncrypted(value any) bool` | 严格 base64、解码后至少 33 字节、首字节不是 `\x01`/`\x02`。 |
+| `IsEncrypted(value any) bool` | 轻量启发式：严格 base64、解码后至少 33 字节、首字节不是 `\x01`/`\x02`。有效 DB 密文的首个 HMAC 字节为 `\x01`/`\x02` 时可能误报 false，形似 base64 的明文可能误报 true；`Encrypt` 会自行校验 HMAC 后再跳过二次加密，因此不要用它做正确性判断。 |
 | `Cipher() string` | 规范化后的 cipher；配置无效时返回 `""`。 |
 
 SQL 片段（密钥以十六进制内嵌）：
@@ -162,6 +163,7 @@ SQL 片段（密钥以十六进制内嵌）：
 注意：
 
 - DB 格式与 `PHPEncrypter` 载荷**不可混用**——同一列不要混存两种格式。
+- `DecryptSQL` 会把主密钥以十六进制嵌入 SQL 文本。切勿记录返回的片段（查询日志、慢日志、ORM 调试输出）；请像对待密钥一样对待它。
 - SQL 片段只使用**主密钥**。`PreviousKeys` 仅用于二次加密检测；DB 列轮换请在应用侧重新加密并写回。
 - MySQL：将 `block_encryption_mode` 设为 `aes-128-ecb` 或 `aes-256-ecb` 以匹配密钥长度。PostgreSQL：pgcrypto 按密钥长度选择 AES 变体（片段中显式指定 `'aes-ecb'`）。
 
@@ -177,13 +179,13 @@ SQL 片段（密钥以十六进制内嵌）：
 | bool | `boolean:1` / `boolean:0` | `bool` |
 | nil | `NULL:` | `nil` |
 
-浮点格式与 PHP 的 `var_export` 一致（最短可往返表示，始终带小数点或指数），因此浮点值的 DB 确定性密文在 Go 与 PHP 之间逐字节一致。
+浮点格式与 PHP 的 `var_export` 一致（最短可往返表示，始终带小数点或指数），因此浮点值的 DB 确定性密文在 Go 与 PHP 之间逐字节一致。原始模式（`serialize=false`）遵循 PHP 的 `(string)` 转换（precision 14，如 `1.0E+16`、`9.9E-5`）。超过 `math.MaxInt64` 的无符号整数返回 `ErrSerialization`。
 
 ## 错误类型
 
 | 哨兵错误 | 含义 |
 |----------|------|
-| `ErrDecrypt` | 载荷无法解码或认证（严格模式）或缺少完整性标记。 |
+| `ErrDecrypt` | 载荷无法解码或认证（严格模式）。 |
 | `ErrEncrypt` | 加密失败。 |
 | `ErrMissingKey` | 密钥缺失、base64 非法或长度不符（主密钥或旧密钥）。 |
 | `ErrMissingCipher` | cipher 缺失或不在白名单内。 |

@@ -193,3 +193,25 @@ func TestUnserializePHPFixtures(t *testing.T) {
 		t.Errorf("1.0E+25 fixture: %v", got)
 	}
 }
+
+func TestSerializeUintBoundaries(t *testing.T) {
+	got, err := Serialize(uint64(1<<63 - 1))
+	if err != nil || got != "integer:9223372036854775807" {
+		t.Fatalf("max int64 as uint: %q, %v", got, err)
+	}
+	if _, err := Serialize(uint64(1) << 63); !errors.Is(err, ErrSerialization) {
+		t.Fatalf("uint64 overflow error = %v, want ErrSerialization", err)
+	}
+	if got, err := Serialize(uint(7)); err != nil || got != "integer:7" {
+		t.Fatalf("uint: %q, %v", got, err)
+	}
+}
+
+func TestUnserializeCoercions(t *testing.T) {
+	if got, err := Unserialize("double:abc"); err != nil || got != float64(0) {
+		t.Fatalf("double:abc = %v, %v", got, err)
+	}
+	if got, err := Unserialize("double:12.5abc"); err != nil || got != float64(12.5) {
+		t.Fatalf("double:12.5abc = %v, %v", got, err)
+	}
+}

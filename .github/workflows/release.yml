@@ -1,7 +1,7 @@
 name: Auto Release
 
-# Push to main: create the next vX.Y.Z release (starts at v1.0.0, patch increments)
-# unless HEAD is already tagged.
+# Push to main: run tests, then create the next vX.Y.Z release
+# (starts at v1.0.0, patch increments) unless HEAD is already tagged.
 on:
   push:
     branches: [ main ]
@@ -17,10 +17,19 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           fetch-tags: true
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: |
+          go vet ./...
+          go test -race ./...
 
       - name: Compute next version
         id: version
@@ -43,8 +52,9 @@ jobs:
         if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ steps.version.outputs.next }}
         run: |
-          gh release create "${{ steps.version.outputs.next }}" \
-            --title "${{ steps.version.outputs.next }}" \
+          gh release create "$NEXT" \
+            --title "$NEXT" \
             --generate-notes \
-            --target main
+            --target "$GITHUB_SHA"

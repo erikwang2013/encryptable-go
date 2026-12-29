@@ -41,7 +41,9 @@ func (e *DBEncrypter) Encrypt(value any, serialize bool) (string, error) {
 		return "", nil
 	}
 
-	if s, ok := value.(string); ok && e.IsEncrypted(s) {
+	// Authenticate via HMAC instead of trusting the IsEncrypted heuristic:
+	// the first HMAC byte can be 0x01/0x02, which the heuristic rejects.
+	if s, ok := value.(string); ok {
 		decryptable, err := e.isDecryptablePayload(s)
 		if err != nil {
 			return "", err
@@ -77,6 +79,9 @@ func (e *DBEncrypter) Encrypt(value any, serialize bool) (string, error) {
 // DecryptSQL returns the dialect-appropriate SQL fragment that decrypts the
 // given column (e.g. for SELECT / WHERE clauses). column must be a plain or
 // qualified identifier ([A-Za-z_][A-Za-z0-9_.]*).
+//
+// The fragment embeds the primary key as hex. Never log the returned SQL
+// (query logs, slow logs, ORM debug output): treat it like the key itself.
 func (e *DBEncrypter) DecryptSQL(column string) (string, error) {
 	if !columnRegexp.MatchString(column) {
 		return "", fmt.Errorf("%w [%s]: expected a column name matching %s", ErrInvalidColumn, column, columnPattern)
@@ -100,7 +105,10 @@ func (e *DBEncrypter) DecryptSQL(column string) (string, error) {
 }
 
 // IsEncrypted is a cheap heuristic: strict base64, at least 33 bytes decoded,
-// and the first byte is not a PHP-format marker (\x01/\x02).
+// and the first byte is not a PHP-format marker (\x01/\x02). It can report
+// false for a valid DB ciphertext whose first HMAC byte is 0x01/0x02, and true
+// for base64-looking plaintext. Encrypt itself verifies the HMAC before
+// skipping re-encryption, so do not use this for correctness decisions.
 func (e *DBEncrypter) IsEncrypted(value any) bool {
 	s, ok := value.(string)
 	if !ok {

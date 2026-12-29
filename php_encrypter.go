@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
-	"strings"
 )
 
 // PHPEncrypter is the application-level path: random IV, optional AEAD,
@@ -26,7 +25,8 @@ func NewPHPEncrypter(cfg Config) *PHPEncrypter {
 
 // Encrypt encrypts value. With serialize=true the value goes through the
 // Serialize envelope; with serialize=false it must be a scalar or fmt.Stringer.
-// A nil value returns "".
+// A nil value returns "". Note that "" is not ciphertext: Decrypt("", …, true)
+// returns ErrDecrypt, so handle SQL NULL before calling the encrypter.
 func (e *PHPEncrypter) Encrypt(value any, serialize bool) (string, error) {
 	if value == nil {
 		return "", nil
@@ -117,9 +117,7 @@ func (e *PHPEncrypter) Decrypt(payload string, unserialize, strict bool) (any, e
 		return payload, nil
 	}
 
-	if !strings.HasPrefix(plain, dirtyBitKey) {
-		return nil, fmt.Errorf("%w: missing integrity marker", ErrDecrypt)
-	}
+	// tryDecryptV0/V1/V2 only accept plaintexts carrying the dirty bit.
 	plain = plain[len(dirtyBitKey):]
 
 	if unserialize {
@@ -173,11 +171,11 @@ func (e *PHPEncrypter) isDecryptablePayload(value string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	plain, ok, err := e.tryOpenSSLDecrypt(decoded)
+	_, ok, err := e.tryOpenSSLDecrypt(decoded)
 	if err != nil {
 		return false, err
 	}
-	return ok && strings.HasPrefix(plain, dirtyBitKey), nil
+	return ok, nil
 }
 
 // tryOpenSSLDecrypt attempts decryption with every key in the ring.

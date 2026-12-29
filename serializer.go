@@ -40,6 +40,9 @@ func Serialize(value any) (string, error) {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return "integer:" + strconv.FormatInt(rv.Int(), 10), nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if rv.Uint() > 1<<63-1 {
+			return "", fmt.Errorf("%w: integer %d overflows int64", ErrSerialization, rv.Uint())
+		}
 		return "integer:" + strconv.FormatUint(rv.Uint(), 10), nil
 	}
 
@@ -123,7 +126,8 @@ func formatDouble(f float64) string {
 	return sign + digits[:decpt] + "." + digits[decpt:]
 }
 
-// formatScalarFloat mirrors PHP's (string) cast (precision=14).
+// formatScalarFloat mirrors PHP's (string) cast (precision=14), including
+// PHP's scientific style: "1.0E+16", "9.9E-5".
 func formatScalarFloat(f float64) string {
 	switch {
 	case math.IsNaN(f):
@@ -134,7 +138,23 @@ func formatScalarFloat(f float64) string {
 		return "-INF"
 	}
 
-	return strconv.FormatFloat(f, 'G', 14, 64)
+	return normalizePHPScientific(strconv.FormatFloat(f, 'G', 14, 64))
+}
+
+// normalizePHPScientific turns Go's "1E+16"/"9.9E-05" into PHP's "1.0E+16"/"9.9E-5".
+func normalizePHPScientific(s string) string {
+	mantissa, exp, ok := strings.Cut(s, "E")
+	if !ok {
+		return s
+	}
+	if !strings.Contains(mantissa, ".") {
+		mantissa += ".0"
+	}
+	digits := strings.TrimLeft(exp[1:], "0")
+	if digits == "" {
+		digits = "0"
+	}
+	return mantissa + "E" + exp[:1] + digits
 }
 
 // phpParseInt mirrors settype($value, 'integer'): non-numeric strings coerce to 0.
