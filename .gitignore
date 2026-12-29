@@ -1,0 +1,12 @@
+# Ruflo / Claude local runtime data
+.env
+.env.local
+.env.*.local
+.claude
+.claude-flow
+.agents
+.swarm
+.codex/
+.mcp.json
+ruvector.db
+AGENTS.md
